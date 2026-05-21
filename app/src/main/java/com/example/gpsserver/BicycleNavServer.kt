@@ -17,6 +17,7 @@ class BicycleNavServer(private val context: Context) {
     private val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
     private val adapter = bluetoothManager.adapter
     private var gattServer: BluetoothGattServer? = null
+    private var advertiseCallback: AdvertiseCallback? = null
 
     private val SERVICE_UUID = UUID.fromString("00001819-0000-1000-8000-00805f9b34fb")
     private val GPS_CHAR_UUID = UUID.fromString("00002a67-0000-1000-8000-00805f9b34fb")
@@ -27,6 +28,13 @@ class BicycleNavServer(private val context: Context) {
             Log.e("NavServer", "Bluetooth Adapter is disabled or unavailable.")
             return
         }
+        
+        // Prevent starting multiple instances
+        if (gattServer != null || advertiseCallback != null) {
+            Log.w("NavServer", "Server is already running. Stopping before restart.")
+            stop()
+        }
+
         setupGattServer()
         startAdvertising()
     }
@@ -69,7 +77,7 @@ class BicycleNavServer(private val context: Context) {
     }
 
     private fun startAdvertising() {
-        val advertiser = adapter.bluetoothLeAdvertiser
+        val advertiser = adapter?.bluetoothLeAdvertiser
         val settings = AdvertiseSettings.Builder()
             .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
             .setConnectable(true)
@@ -81,14 +89,16 @@ class BicycleNavServer(private val context: Context) {
             .addServiceUuid(ParcelUuid(SERVICE_UUID))
             .build()
 
-        advertiser?.startAdvertising(settings, data, object : AdvertiseCallback() {
+        advertiseCallback = object : AdvertiseCallback() {
             override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
                 Log.i("NavServer", "Advertising started smoothly.")
             }
             override fun onStartFailure(errorCode: Int) {
                 Log.e("NavServer", "Advertising failed with error code: $errorCode")
             }
-        })
+        }
+
+        advertiser?.startAdvertising(settings, data, advertiseCallback)
     }
 
     fun updateGpsData(latitude: Double, longitude: Double) {
@@ -117,6 +127,19 @@ class BicycleNavServer(private val context: Context) {
     }
 
     fun stop() {
+        // 1. Stop Advertising
+        if (advertiseCallback != null) {
+            val advertiser = adapter?.bluetoothLeAdvertiser
+            try {
+                advertiser?.stopAdvertising(advertiseCallback)
+            } catch (e: Exception) {
+                Log.e("NavServer", "Failed to stop advertising", e)
+            }
+            advertiseCallback = null
+        }
+
+        // 2. Close GATT Server
         gattServer?.close()
+        gattServer = null
     }
 }
